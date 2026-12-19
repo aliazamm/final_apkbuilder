@@ -1,10 +1,11 @@
-
 package com.manikganj.sangbadchitra
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.ClipData
+import android.util.Base64
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -25,6 +26,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -599,24 +603,135 @@ class MainActivity : AppCompatActivity() {
     // Website JavaScript Share Bridge
     inner class AppBridge {
 
+        // সাধারণ লেখা শেয়ার
         @JavascriptInterface
         fun share(text: String) {
 
             runOnUiThread {
 
                 val intent = Intent(Intent.ACTION_SEND).apply {
-
                     type = "text/plain"
-
-                    putExtra(
-                        Intent.EXTRA_TEXT,
-                        text
-                    )
+                    putExtra(Intent.EXTRA_TEXT, text)
                 }
 
                 startActivity(
                     Intent.createChooser(intent, "শেয়ার করুন")
                 )
+            }
+        }
+
+        // PDF Base64 ডেটা গ্রহণ করে Android Share Sheet চালু
+        // JavaScript থেকে কল: AndroidApp.sharePdf(base64Data, fileName)
+        @JavascriptInterface
+        fun sharePdf(base64Data: String, fileName: String) {
+
+            runOnUiThread {
+
+                try {
+
+                    if (base64Data.isBlank()) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "PDF ডেটা পাওয়া যায়নি",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@runOnUiThread
+                    }
+
+                    // Base64 prefix বাদ
+                    val cleanBase64 = base64Data.substringAfter(
+                        "base64,",
+                        base64Data
+                    ).trim()
+
+                    val pdfBytes = Base64.decode(
+                        cleanBase64,
+                        Base64.DEFAULT
+                    )
+
+                    if (pdfBytes.isEmpty()) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "PDF ফাইলটি খালি",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@runOnUiThread
+                    }
+
+                    // নিরাপদ ফাইল নাম
+                    val safeName = fileName
+                        .substringAfterLast("/")
+                        .substringAfterLast("\\")
+                        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        .let {
+                            if (it.isBlank()) "document.pdf"
+                            else if (it.lowercase().endsWith(".pdf")) it
+                            else "$it.pdf"
+                        }
+
+                    val shareDir = File(cacheDir, "shared_pdfs")
+
+                    if (!shareDir.exists()) {
+                        shareDir.mkdirs()
+                    }
+
+                    val pdfFile = File(shareDir, safeName)
+
+                    FileOutputStream(pdfFile).use { output ->
+                        output.write(pdfBytes)
+                        output.flush()
+                    }
+
+                    // FileProvider URI
+                    val contentUri = FileProvider.getUriForFile(
+                        this@MainActivity,
+                        "$packageName.fileprovider",
+                        pdfFile
+                    )
+
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+
+                        type = "application/pdf"
+
+                        putExtra(
+                            Intent.EXTRA_STREAM,
+                            contentUri
+                        )
+
+                        clipData = ClipData.newUri(
+                            contentResolver,
+                            "PDF",
+                            contentUri
+                        )
+
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+
+                    startActivity(
+                        Intent.createChooser(
+                            shareIntent,
+                            "PDF শেয়ার করুন"
+                        )
+                    )
+
+                } catch (e: IllegalArgumentException) {
+
+                    Toast.makeText(
+                        this@MainActivity,
+                        "PDF ডেটা সঠিক নয়",
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                } catch (e: Exception) {
+
+                    Toast.makeText(
+                        this@MainActivity,
+                        "PDF শেয়ার করা যায়নি: ${e.localizedMessage ?: "অজানা সমস্যা"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }
